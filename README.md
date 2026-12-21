@@ -1,45 +1,161 @@
+<h1 align="center">braille-snake</h1>
 
-# Intro
+<p align="center">
+  <b>Snake in the terminal, drawn with braille characters, and small enough to play in the tmux status bar.</b>
+</p>
 
-This project is inspired by [URL Snake](https://urlsnake.com/).
+<p align="center">
+  <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2f9e44?style=flat-square">
+  <img alt="Written in C" src="https://img.shields.io/badge/written%20in-C-3b5bdb?style=flat-square&logo=c&logoColor=white">
+  <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2b47b5?style=flat-square"></a>
+</p>
 
-## Demos
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#play">Play</a> ·
+  <a href="#options">Options</a> ·
+  <a href="#play-in-tmux">Play in tmux</a> ·
+  <a href="#development">Development</a>
+</p>
 
-### Standalone
+<p align="center">
+  <img src="demos/gifs/demo.gif" alt="A game of braille-snake in a terminal, with the score, speed and time around the board" width="600">
+</p>
 
-#### Gameplay
-![gameplay](demos/gifs/demo.gif)
+A braille character is a grid of 2 × 4 dots, so each terminal cell holds 8 cells
+of the game. A single line of text is enough for a playable board. The idea
+comes from [URL Snake](https://urlsnake.com/), which is played in the browser's
+address bar.
 
-#### Options
-![options](demos/gifs/options.gif)
+The game is written in C and uses no library beyond the standard ones.
 
-#### One Line Mode
-![one-line](demos/gifs/one-line.gif)
+## Install
 
-### Tmux Integration
+You need a C compiler, CMake 3.28.3 or later, and a terminal font with braille
+characters.
 
-#### Within tmux
-![tmux](demos/gifs/tmux.gif)
-
-### Features
-
-#### Help
-![help](demos/captures/help.png)
-
-## Help
-
-The build system for this project is CMake.
-Setup build folders:
 ```bash
+git clone https://github.com/Pierre-Mollard/braille-snake.git
+cd braille-snake
 cmake -B build
-
-Build project (same as 'make' when using Makefiles):
-```
-```bash
 cmake --build build
+cmake --install build --prefix ~/.local
 ```
 
-Build debug (with adress sanitizer)
+This installs `~/.local/bin/braille-snake`. To try the game without installing
+it, run `./build/braille-snake`.
+
+## Play
+
+```bash
+braille-snake
+```
+
+| Key | Action |
+| --- | --- |
+| Arrows or `h` `j` `k` `l` | Move |
+| `r` | Restart, once the game is over |
+| `q`, `x` or `Esc` | Quit |
+
+Eat the dots to grow and score. The edges wrap around: only your own tail can
+kill you. The game speeds up every 5 points, from one move every 100 ms to one
+every 40 ms.
+
+## Options
+
+| Option | Effect | Default |
+| --- | --- | --- |
+| `-c <n>` | Width, in columns (10 or more) | 80 |
+| `-l <n>` | Height, in lines (6 or more, 5 of them for the border and texts) | 30 |
+| `-f <n>` | Food on the board at the same time, 1 to 10 | 3 |
+| `-m <n>` | Multiplier for the score and the growth | 1 |
+| `-g` | God mode: hitting your tail doesn't end the game | off |
+| `-s` | Simple border, in plain ASCII | off |
+| `-o` | One-line mode; with `-s`, only the board is shown | off |
+| `-h` | Show the help and the version | |
+
+The options `-t`, `-a` and `-k` are for [tmux](#play-in-tmux).
+
+A small board with a lot of food and fast growth:
+
+```bash
+braille-snake -c 24 -l 12 -f 10 -m 10
+```
+
+![A small board with ten dots of food and a x10 multiplier](demos/gifs/options.gif)
+
+The whole game on one line:
+
+```bash
+braille-snake -o -s -c 40
+```
+
+![The one-line mode](demos/gifs/one-line.gif)
+
+## Play in tmux
+
+The game can run in the tmux status bar, on top of whatever you are doing:
+
+![The game running in the tmux status bar](demos/gifs/tmux.gif)
+
+1. [Install](#install) the game in `~/.local/bin`, where the configurations
+   below look for it.
+2. Pick one of the three configurations and load it from your `~/.tmux.conf`,
+   with the path of your clone:
+
+   ```tmux
+   source-file ~/braille-snake/tmux-setup/tmux-optmized.conf
+   ```
+
+3. Reload tmux with `tmux source-file ~/.tmux.conf`.
+
+Press the tmux prefix then `b` to start, the arrows to move, `r` to restart, and
+`q` or `Esc` to quit.
+
+> [!NOTE]
+> These files are examples. They bind prefix `b`, and replace `status-right`
+> while you play. Quitting sets it to the text `refresh`, not to what you had:
+> put your own `status-right` and `status-right-length` in the `q` and `Escape`
+> bindings.
+
+### Which configuration
+
+| File | The snake moves | Display | Good to know |
+| --- | --- | --- | --- |
+| [`tmux-optmized.conf`](tmux-setup/tmux-optmized.conf) | By itself, as in the terminal | Fast | The game runs a `tmux` command at every move, so it must be allowed to start processes |
+| [`tmux-hybrid.conf`](tmux-setup/tmux-hybrid.conf) | Only when you press a key | Fast | Easier, with no time pressure |
+| [`tmux-regular.conf`](tmux-setup/tmux-regular.conf) | Only when you press a key | Up to 1 s late | Uses only tmux's own refresh, and sets `status-interval` to 1 |
+
+### How it works
+
+`braille-snake -t init` starts a server that holds the game. The key bindings
+then talk to it through a Unix socket, with one short command each:
+
+| Command | Effect |
+| --- | --- |
+| `-t init` | Start the server |
+| `-t up`, `down`, `left`, `right` | Turn the snake |
+| `-t render` | Print the board |
+| `-t restart` | Start a new game |
+| `-t quit` | Stop the server |
+
+Options for `-t init`, to write your own configuration:
+
+| Option | Effect |
+| --- | --- |
+| `-c <n>` | Width of the board. Put it after `-t`, which resets it to 6 |
+| `-a` | Write the board to the tmux option `@snake_render` at every move |
+| `-k 1` | Move the snake only when the board is rendered |
+| `-k 2` | Move the snake only when a direction is sent |
+| `-k 3` | Both of the above |
+
+Only one server runs at a time. It uses `/tmp/braille-snake-tmux.sock` and
+`/tmp/braille-snake-tmux.lock`.
+
+## Development
+
+A debug build, with the address sanitizer:
+
 ```bash
 cmake -S . -B build-debug \
   -DCMAKE_BUILD_TYPE=Debug \
@@ -48,52 +164,28 @@ cmake -S . -B build-debug \
 cmake --build build-debug
 ```
 
-## Tmux Install
+`TestCharList`, in the build folder, prints every braille character the game can
+draw: use it to check your terminal font.
 
-To install with tmux you need the binary in /bin, use cmake for that:
+| File | Content |
+| --- | --- |
+| `src/game.c` | The rules, with no display |
+| `src/mode-tty.c` | The game in the terminal |
+| `src/mode-tmux.c` | The tmux server and its commands |
+| `src/char-encoder.c` | From dots to braille characters, in UTF-8 |
+| `src/double-buffer.c` | Redraws only what changed on screen |
 
-```bash
-cmake --install build --prefix ~/.local
-```
+The version is set in `project()`, in `CMakeLists.txt`.
 
-Then configure tmux like in the example (tmux-setup/).
+## Author
 
-### regular
-Uses tmux built-in refresh rate to update the game.
-This is very slow (1sec refresh rate max).
-Huge lag between user input and rendering game.
-No environment constraints.
+Pierre Mollard
 
-### optimized
-Game server update a display variable every tick.
-No tmux built-in refresh.
-Very fast, low input lag, high refresh rate.
-Server send a lot of tmux config commands in the shell (background).
-Need server permission to use system call.
+## License
 
-### hybrid
-Every tmux input update the rendering display.
-No tmux built-in refresh.
-Very fast when user input something.
-Doesn't refresh otherwise.
-No environment constraints but require gameplay to be easier (no auto move / inertia).
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT license](LICENSE-MIT) at your option.
 
-## TODO List
-- [x] Create Grid visible in braille
-- [x] Add score display
-- [x] Add player control
-- [x] Add player cell management
-- [x] Add goal spawn
-- [x] Add collision detection (good and bad)
-- [x] Add win condition and defeat
-- [x] Add nice border and adapt for one line mode
-- [x] Add confirm input to quit/restart
-- [x] Adapt layout to game size (define a layout size)
-- [x] Add time display
-- [x] Add double buffer (mostly for muti-line games)
-- [x] Add options to change game settings
-- [x] Dont show texts if too small size (one line too)
-- [x] Add speed variation with score and multiplier
-- [x] Mode for tmux integration
-
-Copyright (c) 2026 Pierre Mollard. All Rights Reserved.
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in braille-snake by you, as defined in the Apache-2.0 license,
+shall be dual licensed as above, without any additional terms or conditions.
