@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/icon.png" alt="braille-snake icon" width="160">
+</p>
+
 <h1 align="center">braille-snake</h1>
 
 <p align="center">
