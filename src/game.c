@@ -39,14 +39,27 @@ void game_reset(Game *g) {
   p->bonus_available_number = 0;
 }
 
-void game_init(Game *g, unsigned int total_width, unsigned int total_height) {
+int game_init(Game *g, unsigned int total_width, unsigned int total_height) {
 
   g->total_height = total_height;
   g->total_width = total_width;
 
-  if (g->simple_mode && g->one_line_mode) {
+  if (g->one_line_mode) {
     g->padding_height = 0;
-    g->padding_width = 0;
+    g->padding_width = g->simple_mode ? 0 : ONE_LINE_LEFT + ONE_LINE_RIGHT;
+  }
+
+  // NOTE: must come before the unsigned subtractions below, which wrap to a
+  // huge board if the screen is smaller than the padding
+  unsigned int min_width =
+      g->one_line_mode ? g->padding_width + MIN_BOARD_COLS : MIN_TOTAL_COLS;
+  unsigned int min_height = g->padding_height + MIN_BOARD_ROWS;
+  if (total_width < min_width || total_height < min_height) {
+    fprintf(stderr,
+            "braille-snake: this mode needs at least %u columns and %u "
+            "line(s)\n",
+            min_width, min_height);
+    return -1;
   }
 
   unsigned int game_height =
@@ -59,11 +72,17 @@ void game_init(Game *g, unsigned int total_width, unsigned int total_height) {
   g->game_height = game_height;
   g->game_width = game_width;
 
-  size_t game_size = g->game_width * g->game_height;
+  size_t game_size = (size_t)g->game_width * (size_t)g->game_height;
   g->player.game_array = calloc(game_size, sizeof(bool));
   g->player.player_cells = calloc(game_size, sizeof(*g->player.player_cells));
   g->player.bonus_cells =
       calloc(g->max_concurrent_bonus, sizeof(*g->player.bonus_cells));
+  if (!g->player.game_array || !g->player.player_cells ||
+      !g->player.bonus_cells) {
+    perror("game board");
+    game_destroy(g);
+    return -1;
+  }
 
   srand(time(NULL));
   game_reset(g);
@@ -83,6 +102,8 @@ void game_init(Game *g, unsigned int total_width, unsigned int total_height) {
   for (int i = 0; i < g->player.bonus_available_number; i++) {
     g->player.bonus_cells[i].is_on_map = false;
   }
+
+  return 0;
 }
 
 void game_destroy(Game *g) {
@@ -220,6 +241,11 @@ GameState game_tick(Game *g) {
   }
 
   return GS_RUN;
+}
+
+int game_frame_ms(const Game *g) {
+  unsigned int faster = (g->player.score / 5) * 5;
+  return faster >= 60 ? 40 : 100 - (int)faster;
 }
 
 void spawn_goal(Game *g) {

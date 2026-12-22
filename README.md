@@ -69,13 +69,13 @@ every 40 ms.
 
 | Option | Effect | Default |
 | --- | --- | --- |
-| `-c <n>` | Width, in columns (10 or more) | 80 |
-| `-l <n>` | Height, in lines (6 or more, 5 of them for the border and texts) | 30 |
+| `-c <n>` | Width, in columns (10 to 1000) | 80 |
+| `-l <n>` | Height, in lines (6 to 1000, 5 of them for the border and texts) | 30 |
 | `-f <n>` | Food on the board at the same time, 1 to 10 | 3 |
-| `-m <n>` | Multiplier for the score and the growth | 1 |
+| `-m <n>` | Multiplier for the score and the growth, 1 to 1000 | 1 |
 | `-g` | God mode: hitting your tail doesn't end the game | off |
 | `-s` | Simple border, in plain ASCII | off |
-| `-o` | One-line mode; with `-s`, only the board is shown | off |
+| `-o` | One-line mode (22 columns or more); with `-s`, only the board is shown | off |
 | `-h` | Show the help and the version | |
 
 The options `-t`, `-a` and `-k` are for [tmux](#play-in-tmux).

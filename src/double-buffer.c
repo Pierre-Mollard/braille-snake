@@ -7,8 +7,8 @@
 #include <string.h>
 #include <unistd.h>
 
-void create_buffers(struct snake_ctx *ctx, unsigned int rows,
-                    unsigned int cols) {
+int create_buffers(struct snake_ctx *ctx, unsigned int rows,
+                   unsigned int cols) {
   ctx->nb_rows = rows;
   ctx->nb_cols = cols;
   ctx->nb_cells = ctx->nb_rows * ctx->nb_cols;
@@ -20,12 +20,12 @@ void create_buffers(struct snake_ctx *ctx, unsigned int rows,
       calloc(ctx->output_capacity, sizeof(*ctx->output_buffer));
 
   if (!ctx->back_buffer || !ctx->front_buffer || !ctx->output_buffer) {
-    free(ctx->back_buffer);
-    free(ctx->front_buffer);
-    free(ctx->output_buffer);
-    free(ctx);
-    perror("calloc error");
+    perror("screen buffers");
+    // NOTE: only free what was allocated here, ctx itself belongs to the caller
+    free_buffers(ctx);
+    return -1;
   }
+  return 0;
 }
 
 void free_buffers(struct snake_ctx *ctx) {
@@ -202,6 +202,9 @@ void put_str(struct snake_ctx *ctx, char *str, size_t size, int x, int y) {
 }
 
 void put_utf8(struct snake_ctx *ctx, uint32_t hex, int x, int y) {
+  if (x < 0 || y < 0 || x >= (int)ctx->nb_cols || y >= (int)ctx->nb_rows)
+    return;
+
   size_t pos = (ctx->nb_cols * (size_t)y) + (size_t)x;
   ctx->back_buffer[pos].symbol = hex;
 }

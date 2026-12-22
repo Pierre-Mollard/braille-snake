@@ -53,10 +53,18 @@ static int server_init(tmux_server *srv, Game *g) {
   addr.sun_family = AF_UNIX;
   strncpy(addr.sun_path, TMUX_SOCK_FILE, sizeof(addr.sun_path) - 1);
 
-  srv->render_size = g->game_width;
+  srv->render_size = g->game_width / BRAILLE_RATIO_W;
   srv->render_buf = calloc(srv->render_size, sizeof(*srv->render_buf));
   srv->output_buf =
-      calloc(srv->render_size * UTF8_RES, sizeof(*srv->output_buf));
+      calloc(srv->render_size * UTF8_RES + 1, sizeof(*srv->output_buf));
+  if (!srv->render_buf || !srv->output_buf) {
+    perror("server buffers");
+    close(srv->fd_sock);
+    close(srv->fd_lock);
+    free(srv->render_buf);
+    free(srv->output_buf);
+    return EXIT_FAILURE;
+  }
 
   unlink(TMUX_SOCK_FILE);
 
@@ -152,7 +160,8 @@ void render_game_braille_tmux(const Game *g, tmux_server *srv) {
 
 // NOTE: this could be optimized by separating 'render' (render_utf8_tmux) and
 // 'process' (render_game_braille_tmux)
-void render_utf8_tmux(tmux_server *srv) {
+// returns the number of bytes written, without the final '\0'
+size_t render_utf8_tmux(tmux_server *srv) {
   char *cursor = srv->output_buf;
   for (size_t i = 0; i < srv->render_size; i++) {
 
@@ -163,10 +172,12 @@ void render_utf8_tmux(tmux_server *srv) {
       *cursor++ = utf8[i];
     }
   }
+  *cursor = '\0'; // tmux_advanced uses it as a string
+  return (size_t)(cursor - srv->output_buf);
 }
 
-static int receive_data_unix(const char *content, size_t max_size,
-                             char *response, size_t *size) {
+// sends a command and copies the answer to stdout, whatever its size
+static int print_data_unix(const char *content) {
 
   int client_fd = -1;
   struct sockaddr_un addr;
@@ -193,17 +204,15 @@ static int receive_data_unix(const char *content, size_t max_size,
     return EXIT_FAILURE;
   }
 
-  size_t n = read(client_fd, response, max_size);
-  if (n < 0) {
-    close(client_fd);
-    return EXIT_FAILURE;
-  }
-
-  response[n] = '\0';
-  *size = n;
+  char buffer[1024];
+  ssize_t n;
+  while ((n = read(client_fd, buffer, sizeof(buffer))) > 0)
+    fwrite(buffer, 1, (size_t)n, stdout);
+  if (n == -1)
+    perror("read");
 
   close(client_fd);
-  return EXIT_SUCCESS;
+  return n == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 Command server_handle_ready_client(tmux_server *srv, Game *game,
@@ -218,8 +227,8 @@ Command server_handle_ready_client(tmux_server *srv, Game *game,
   }
 
   char buffer[512];
-  size_t n = read(client_fd, buffer, sizeof(buffer));
-  if (n < 0) {
+  ssize_t n = read(client_fd, buffer, sizeof(buffer) - 1); // room for '\0'
+  if (n == -1) {
     close(client_fd);
     return CMD_NONE;
   }
@@ -232,9 +241,8 @@ Command server_handle_ready_client(tmux_server *srv, Game *game,
     switch (state) {
     case GS_RUN:
       render_game_braille_tmux(game, srv);
-      render_utf8_tmux(srv);
-      if (write(client_fd, srv->output_buf, srv->render_size * UTF8_RES) ==
-          -1) {
+      size_t len = render_utf8_tmux(srv);
+      if (write(client_fd, srv->output_buf, len) == -1) {
         perror("write");
         close(client_fd);
         return CMD_NONE;
@@ -274,20 +282,13 @@ Command server_handle_ready_client(tmux_server *srv, Game *game,
   return CMD_NONE;
 }
 
-// NOTE: client set a max buffer size because it doesnt know the actual size
-// from server, this could be store in file but would reduce perfs
 int tmux_user_out_cmd(const char *input, tmux_command_type *cmd_type) {
   if (strcmp(input, "init") == 0) {
     *cmd_type = TMCD_SERVER;
     return EXIT_SUCCESS;
   } else if (strcmp(input, "render") == 0) {
     *cmd_type = TMCD_CLIENT;
-    char buffer[1024];
-    size_t size;
-    int rc = receive_data_unix(input, 1024, buffer, &size);
-    buffer[size] = '\0';
-    printf("%s", buffer);
-    return rc;
+    return print_data_unix(input);
   } else if (strcmp(input, "up") == 0) {
     *cmd_type = TMCD_CLIENT;
     return send_data_unix(input);
@@ -407,9 +408,7 @@ int run_tmux_mode(Game *g) {
     if (should_tick) {
       state = game_tick(g);
 
-      time_frame = 100 - (g->player.score / 5) * 5;
-      if (time_frame < 40)
-        time_frame = 40;
+      time_frame = game_frame_ms(g);
 
       spawn_goal(g);
 

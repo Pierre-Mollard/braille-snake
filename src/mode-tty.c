@@ -39,19 +39,20 @@ static int enable_raw_mode(void) {
   return 0;
 }
 
-void tty_init(Game *g) {
+int tty_init(Game *g) {
 
-  struct snake_ctx ctx = {0};
-  create_buffers(&ctx, g->total_height, g->total_width);
-  g_snake_tty_ctx = ctx;
+  // before touching the terminal, so that a failure leaves it as it was
+  if (create_buffers(&g_snake_tty_ctx, g->total_height, g->total_width) == -1)
+    return -1;
 
   if (enable_raw_mode() == -1) {
     perror("enable_raw_mode");
   }
   atexit(restore_terminal);
 
-  draw_first(&ctx);
-  draw_full(&ctx);
+  draw_first(&g_snake_tty_ctx);
+  draw_full(&g_snake_tty_ctx);
+  return 0;
 }
 
 void tty_destroy(Game *g) {
@@ -106,12 +107,8 @@ void render_game_braille(const Game *g, int offset_x, int offset_y) {
       unsigned char utf8_braille[4];
       uint32_t hexa_braille = 0;
       int rc = encode_grid_to_braille(in_grid, utf8_braille, &hexa_braille);
-      size_t pos =
-          (size_t)(cell_y + offset_y) * (size_t)g_snake_tty_ctx.nb_cols +
-          (size_t)(cell_x + offset_x);
-      g_snake_tty_ctx.back_buffer[pos].symbol = hexa_braille;
-      if (rc != 0)
-        g_snake_tty_ctx.back_buffer[pos].symbol = '!';
+      put_utf8(&g_snake_tty_ctx, rc == 0 ? hexa_braille : '!',
+               cell_x + offset_x, cell_y + offset_y);
     }
   }
 }
@@ -147,7 +144,6 @@ void game_render_tty_running(const Game *g, long long time_frame,
 
   const Player *player = &g->player;
 
-  int game_width = g->game_width;
   int total_width = g->total_width;
   int total_height = g->total_height;
 
@@ -225,24 +221,20 @@ void game_render_tty_running(const Game *g, long long time_frame,
                   strlen(output_time_content),
               total_height - 1);
   } else {
-    int local_offset = 0;
     if (!g->simple_mode) {
       snprintf(input_display_content, sizeof(input_display_content),
                "[input: ]");
       put_str(&g_snake_tty_ctx, input_display_content,
               strlen(input_display_content), 0, 0);
-      local_offset = 9;
-      put_utf8(&g_snake_tty_ctx, utf8_symbol, local_offset - 2, 0);
-    } else {
-      local_offset = 2;
+      put_utf8(&g_snake_tty_ctx, utf8_symbol, ONE_LINE_LEFT - 2, 0);
     }
-    int game_offset = g->simple_mode ? 0 : local_offset;
-    render_game_braille(g, game_offset, 0);
+    render_game_braille(g, g->simple_mode ? 0 : ONE_LINE_LEFT, 0);
     if (!g->simple_mode) {
       snprintf(output_score_content, sizeof(output_score_content),
                "[score:%3d]", player->score);
       put_str(&g_snake_tty_ctx, output_score_content,
-              strlen(output_score_content), game_width / 2 + local_offset, 0);
+              strlen(output_score_content),
+              total_width - (int)strlen(output_score_content), 0);
     }
   }
   draw_diff(&g_snake_tty_ctx);
@@ -272,10 +264,7 @@ void game_render_tty_dead(const Game *g) {
               total_height / 2 - 1);
     }
   } else {
-    int offset = total_width;
-    if (g->simple_mode) {
-      offset = 0;
-    }
+    int offset = g->simple_mode ? 0 : ONE_LINE_LEFT;
     put_str(&g_snake_tty_ctx, txt_game_over_one_line,
             strlen(txt_game_over_one_line), offset, 0);
   }
@@ -304,10 +293,7 @@ void game_render_tty_win(const Game *g) {
               total_height / 2 - 1);
     }
   } else {
-    int offset = total_width;
-    if (g->simple_mode) {
-      offset = 0;
-    }
+    int offset = g->simple_mode ? 0 : ONE_LINE_LEFT;
     put_str(&g_snake_tty_ctx, txt_win_one_line, strlen(txt_win_one_line),
             offset, 0);
   }
@@ -329,7 +315,8 @@ int run_tty_mode(Game *game) {
 
   GameState game_state = GS_RUN;
 
-  tty_init(game);
+  if (tty_init(game) == -1)
+    return EXIT_FAILURE;
   game_render_tty_running(game, time_frame, 0.0, utf8_symbol);
 
   while (app_is_running()) {
@@ -405,9 +392,7 @@ int run_tty_mode(Game *game) {
       game_state = game_tick(game);
 
       if (game_state == GS_RUN) {
-        time_frame = 100 - (game->player.score / 5) * 5;
-        if (time_frame < 40)
-          time_frame = 40;
+        time_frame = game_frame_ms(game);
 
         spawn_goal(game);
         double time_now = (now_ms() - first_tick) / 1000.0;

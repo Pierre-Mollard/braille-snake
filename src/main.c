@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -52,14 +53,16 @@ void usage(const char *prog_name) {
   printf("\n");
   printf("Options:\n");
   printf("  -h            Show this help and exit\n");
-  printf("  -c <value>    Number of columns (min: 10)\n");
-  printf("  -l <value>    Number of lines (min: 1)\n");
+  printf("  -c <value>    Number of columns (min: 10, or 22 with -o, or 2 "
+         "with -o -s, max: 1000)\n");
+  printf("  -l <value>    Number of lines (min: 6, max: 1000, unused with "
+         "-o)\n");
   printf(
       "  -f <value>    Max food spawned at the same time (min: 1, max: 10)\n");
   printf("  -g            Enable god mode\n");
   printf("  -s            Draw dashed border with fewer elements\n");
   printf("  -o            One-line mode (forces line count to 1)\n");
-  printf("  -m <value>    Multiplier for score and growth (min:1)\n");
+  printf("  -m <value>    Multiplier for score and growth (min: 1, max: 1000)\n");
   printf("  -t <cmd>      Enable tmux integration (run as server)\n");
   printf("  -a            Enable tmux advanced integration (conf tmux system "
          "cmd)\n");
@@ -91,6 +94,21 @@ void usage(const char *prog_name) {
   printf("\n");
 }
 
+// quits with a message if the text is not a number from min to max
+static unsigned int parse_number(const char *prog_name, int option,
+                                 const char *text, long min, long max) {
+  char *end;
+  errno = 0;
+  long value = strtol(text, &end, 10);
+  if (end == text || *end != '\0' || errno == ERANGE || value < min ||
+      value > max) {
+    fprintf(stderr, "%s: -%c needs a number from %ld to %ld, not '%s'\n",
+            prog_name, option, min, max, text);
+    exit(EXIT_FAILURE);
+  }
+  return (unsigned int)value;
+}
+
 int main(int argc, char *argv[]) {
   Game game = {0};
 
@@ -107,32 +125,22 @@ int main(int argc, char *argv[]) {
   unsigned int user_padding_height = 5;
   unsigned int user_padding_width = 2;
   char tmux_command_buf[64] = {0};
-  int slow_mode_buf = 0;
 
   int opt;
   while ((opt = getopt(argc, argv, "hl:c:gsof:m:t:k:a")) != -1) {
     switch (opt) {
     case 'm':
-      user_multiplier = atoi(optarg);
-      if (user_multiplier <= 0)
-        user_multiplier = 1;
+      user_multiplier = parse_number(argv[0], opt, optarg, 1, 1000);
       break;
     case 'c':
-      user_total_width = atoi(optarg);
-      if (user_total_width <= 0)
-        user_total_width = 10;
+      // the real minimum depends on the mode: game_init checks it
+      user_total_width = parse_number(argv[0], opt, optarg, 1, 1000);
       break;
     case 'l':
-      user_total_height = atoi(optarg);
-      if (user_total_height <= 0)
-        user_total_height = 1;
+      user_total_height = parse_number(argv[0], opt, optarg, 1, 1000);
       break;
     case 'f':
-      user_max_bonus = atoi(optarg);
-      if (user_max_bonus <= 0)
-        user_max_bonus = 1;
-      if (user_max_bonus > 10)
-        user_max_bonus = 10;
+      user_max_bonus = parse_number(argv[0], opt, optarg, 1, 10);
       break;
     case 'g':
       user_god_mode = true;
@@ -144,12 +152,10 @@ int main(int argc, char *argv[]) {
       user_one_line_mode = true;
       break;
     case 'k':
-      slow_mode_buf = atoi(optarg);
-      if (slow_mode_buf < 0)
-        slow_mode_buf = 0;
-      if (slow_mode_buf > 3)
-        slow_mode_buf = 3;
-      switch (slow_mode_buf) {
+      switch (parse_number(argv[0], opt, optarg, 0, 3)) {
+      case 0:
+        user_slow_update_mode = FS_MODE_NONE;
+        break;
       case 1:
         user_slow_update_mode = FS_MODE_RENDER;
         break;
@@ -177,8 +183,17 @@ int main(int argc, char *argv[]) {
       break;
     case 'h':
       usage(argv[0]);
-      return 1;
+      return EXIT_SUCCESS;
+    default: // '?', getopt has already printed the problem
+      fprintf(stderr, "Try '%s -h'\n", argv[0]);
+      return EXIT_FAILURE;
     }
+  }
+
+  if (optind < argc) {
+    fprintf(stderr, "%s: unexpected argument '%s'\nTry '%s -h'\n", argv[0],
+            argv[optind], argv[0]);
+    return EXIT_FAILURE;
   }
 
   game.padding_height = user_padding_height;
@@ -218,14 +233,11 @@ int main(int argc, char *argv[]) {
     return EXIT_FAILURE;
   }
 
-  game_init(&game, user_total_width, user_total_height);
+  if (game_init(&game, user_total_width, user_total_height) == -1)
+    return EXIT_FAILURE;
 
-  if (user_tmux_mode) {
-    run_tmux_mode(&game);
-  } else {
-    run_tty_mode(&game);
-  }
+  int rc = user_tmux_mode ? run_tmux_mode(&game) : run_tty_mode(&game);
 
   game_destroy(&game);
-  return EXIT_SUCCESS;
+  return rc;
 }

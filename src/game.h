@@ -6,6 +6,16 @@
 #define BRAILLE_RATIO_H 4
 #define BRAILLE_RATIO_W 2
 
+// columns reserved around the board in one-line mode (without simple mode)
+#define ONE_LINE_LEFT 9   // "[input: ]"
+#define ONE_LINE_RIGHT 11 // "[score:  0]"
+
+// the snake starts 4 dots long, so it needs 2 cells
+#define MIN_BOARD_COLS 2
+#define MIN_BOARD_ROWS 1
+// narrowest screen with the borders and texts, one-line mode excluded
+#define MIN_TOTAL_COLS 10
+
 typedef enum {
   FS_MODE_NONE,
   FS_MODE_RENDER,
@@ -74,9 +84,10 @@ typedef enum {
   GS_WIN,
 } GameState;
 
-void game_init(Game *g, unsigned int total_width, unsigned int total_height);
+int game_init(Game *g, unsigned int total_width, unsigned int total_height);
 void game_destroy(Game *g);
 void game_reset(Game *g);
 void game_handle_command(Game *g, Command cmd);
 GameState game_tick(Game *g);
+int game_frame_ms(const Game *g);
 void spawn_goal(Game *g);

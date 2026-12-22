@@ -46,8 +46,7 @@ int encode_grid_to_braille(bool in_grid[4][2], unsigned char out_utf8[4],
 
 size_t utf8_encode(uint32_t symbol, char out[4]);
 
-void create_buffers(struct snake_ctx *ctx, unsigned int rows,
-                    unsigned int cols);
+int create_buffers(struct snake_ctx *ctx, unsigned int rows, unsigned int cols);
 
 void free_buffers(struct snake_ctx *ctx);
 
