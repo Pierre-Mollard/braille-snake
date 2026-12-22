@@ -2,6 +2,7 @@
 
 #include "game.h"
 #include <stddef.h>
+#include <sys/un.h>
 
 // utf8 can have 4 bytes per char at most
 #define UTF8_RES 4
@@ -9,6 +10,7 @@
 typedef struct {
   int fd_lock;
   int fd_sock;
+  struct sockaddr_un addr;
   char *output_buf;
   uint32_t *render_buf;
   size_t render_size;

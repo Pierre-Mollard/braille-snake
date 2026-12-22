@@ -44,6 +44,7 @@ typedef struct {
   int next_speed_x;
   int next_speed_y;
   int length;
+  int pending_growth; // cells still to add, one per move
   int score;
   int multiplier;
   int bonus_available_number;

@@ -11,14 +11,55 @@
 #include <sys/file.h>
 #include <sys/poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <unistd.h>
 
-static int server_init(tmux_server *srv, Game *g) {
-  struct sockaddr_un addr;
+// a server with one thread must not wait for a silent client
+#define CLIENT_TIMEOUT_MS 50
 
-  srv->fd_lock = open(TMUX_LOCK_FILE, O_RDWR | O_CREAT, 0600);
+// Gives the path of a file in /tmp/braille-snake-UID, a folder that only this
+// user can open. In /tmp itself, anyone could create the file first, for example
+// as a link to a file of the user.
+static int private_path(char *out, size_t size, const char *name) {
+  char dir[64];
+  snprintf(dir, sizeof(dir), "/tmp/braille-snake-%ld", (long)getuid());
+
+  if (mkdir(dir, 0700) == -1 && errno != EEXIST) {
+    perror(dir);
+    return -1;
+  }
+
+  // lstat and not stat, which would follow a link
+  struct stat st;
+  if (lstat(dir, &st) == -1 || !S_ISDIR(st.st_mode) || st.st_uid != getuid() ||
+      (st.st_mode & 077) != 0) {
+    fprintf(stderr, "braille-snake: %s is not a private folder of yours\n",
+            dir);
+    return -1;
+  }
+
+  int len = snprintf(out, size, "%s/%s", dir, name);
+  return len > 0 && (size_t)len < size ? 0 : -1;
+}
+
+static int server_address(struct sockaddr_un *addr) {
+  memset(addr, 0, sizeof(*addr));
+  addr->sun_family = AF_UNIX;
+  return private_path(addr->sun_path, sizeof(addr->sun_path), "server.sock");
+}
+
+static int server_init(tmux_server *srv, Game *g) {
+  char lock_path[128];
+  if (private_path(lock_path, sizeof(lock_path), "server.lock") == -1 ||
+      server_address(&srv->addr) == -1)
+    return EXIT_FAILURE;
+
+  // NOTE: CLOEXEC because system() starts other programs: one that outlives the
+  // server would keep the lock
+  srv->fd_lock =
+      open(lock_path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (srv->fd_lock == -1) {
     perror("open lock file");
     return EXIT_FAILURE;
@@ -42,16 +83,12 @@ static int server_init(tmux_server *srv, Game *g) {
   dprintf(srv->fd_lock, "%ld", (long)getpid());
   fsync(srv->fd_lock);
 
-  srv->fd_sock = socket(AF_UNIX, SOCK_STREAM, 0);
+  srv->fd_sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (srv->fd_sock == -1) {
     perror("socket");
     close(srv->fd_lock);
     return EXIT_FAILURE;
   }
-
-  memset(&addr, 0, sizeof(addr));
-  addr.sun_family = AF_UNIX;
-  strncpy(addr.sun_path, TMUX_SOCK_FILE, sizeof(addr.sun_path) - 1);
 
   srv->render_size = g->game_width / BRAILLE_RATIO_W;
   srv->render_buf = calloc(srv->render_size, sizeof(*srv->render_buf));
@@ -66,9 +103,10 @@ static int server_init(tmux_server *srv, Game *g) {
     return EXIT_FAILURE;
   }
 
-  unlink(TMUX_SOCK_FILE);
+  unlink(srv->addr.sun_path);
 
-  if (bind(srv->fd_sock, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
+  if (bind(srv->fd_sock, (struct sockaddr *)&srv->addr, sizeof(srv->addr)) ==
+      -1) {
     perror("bind");
     close(srv->fd_sock);
     close(srv->fd_lock);
@@ -79,7 +117,7 @@ static int server_init(tmux_server *srv, Game *g) {
 
   if (listen(srv->fd_sock, 8) == -1) {
     perror("listen");
-    unlink(TMUX_SOCK_FILE);
+    unlink(srv->addr.sun_path);
     close(srv->fd_sock);
     close(srv->fd_lock);
     free(srv->render_buf);
@@ -91,7 +129,7 @@ static int server_init(tmux_server *srv, Game *g) {
 }
 
 static int server_shutdown(tmux_server *srv) {
-  unlink(TMUX_SOCK_FILE);
+  unlink(srv->addr.sun_path);
   close(srv->fd_sock);
   close(srv->fd_lock);
   free(srv->render_buf);
@@ -99,35 +137,42 @@ static int server_shutdown(tmux_server *srv) {
   return EXIT_SUCCESS;
 }
 
-static int send_data_unix(const char *content) {
-
-  int client_fd = -1;
+// sends a command, and copies the answer to stdout if there is one to wait for
+static int send_command(const char *content, bool has_answer) {
   struct sockaddr_un addr;
+  if (server_address(&addr) == -1)
+    return EXIT_FAILURE;
 
-  client_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-  if (client_fd == -1) {
+  int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd == -1) {
     perror("socket");
     return EXIT_FAILURE;
   }
 
-  memset(&addr, 0, sizeof(addr));
-  addr.sun_family = AF_UNIX;
-  strncpy(addr.sun_path, TMUX_SOCK_FILE, sizeof(addr.sun_path) - 1);
-
-  if (connect(client_fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
+  if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
     perror("connect");
-    close(client_fd);
+    close(fd);
     return EXIT_FAILURE;
   }
 
-  if (write(client_fd, content, strlen(content)) == -1) {
-    perror("write");
-    close(client_fd);
+  if (send(fd, content, strlen(content), MSG_NOSIGNAL) == -1) {
+    perror("send");
+    close(fd);
     return EXIT_FAILURE;
   }
+  shutdown(fd, SHUT_WR); // tells the server that the command is complete
 
-  close(client_fd);
-  return EXIT_SUCCESS;
+  ssize_t n = 0;
+  if (has_answer) {
+    char buffer[1024];
+    while ((n = read(fd, buffer, sizeof(buffer))) > 0)
+      fwrite(buffer, 1, (size_t)n, stdout);
+    if (n == -1)
+      perror("read");
+  }
+
+  close(fd);
+  return n == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 void render_game_braille_tmux(const Game *g, tmux_server *srv) {
@@ -176,43 +221,39 @@ size_t render_utf8_tmux(tmux_server *srv) {
   return (size_t)(cursor - srv->output_buf);
 }
 
-// sends a command and copies the answer to stdout, whatever its size
-static int print_data_unix(const char *content) {
+// Reads one command, up to a newline or to the end of what the client sends. A
+// stream has no message boundaries: a command can arrive in several pieces.
+static int read_command(int client_fd, char *buffer, size_t size) {
+  long long deadline = now_ms() + CLIENT_TIMEOUT_MS;
+  size_t used = 0;
 
-  int client_fd = -1;
-  struct sockaddr_un addr;
+  while (used < size - 1 && memchr(buffer, '\n', used) == NULL) {
+    struct pollfd pfd = {.fd = client_fd, .events = POLLIN, .revents = 0};
+    long long ms_left = deadline - now_ms();
+    if (poll(&pfd, 1, ms_left > 0 ? (int)ms_left : 0) <= 0)
+      return -1; // silent for too long, or a signal
 
-  client_fd = socket(AF_UNIX, SOCK_STREAM, 0);
-  if (client_fd == -1) {
-    perror("socket");
-    return EXIT_FAILURE;
+    ssize_t n = read(client_fd, buffer + used, size - 1 - used);
+    if (n == -1)
+      return -1;
+    if (n == 0)
+      break;
+    used += (size_t)n;
   }
 
-  memset(&addr, 0, sizeof(addr));
-  addr.sun_family = AF_UNIX;
-  strncpy(addr.sun_path, TMUX_SOCK_FILE, sizeof(addr.sun_path) - 1);
+  buffer[used] = '\0';
+  buffer[strcspn(buffer, "\n")] = '\0';
+  return 0;
+}
 
-  if (connect(client_fd, (struct sockaddr *)&addr, sizeof(addr)) == -1) {
-    perror("connect");
-    close(client_fd);
-    return EXIT_FAILURE;
+static bool send_answer(int client_fd, const char *text, size_t size) {
+  // NOTE: MSG_NOSIGNAL because writing to a client that has left sends SIGPIPE,
+  // which would kill the server
+  if (send(client_fd, text, size, MSG_NOSIGNAL) == -1) {
+    perror("send");
+    return false;
   }
-
-  if (write(client_fd, content, strlen(content)) == -1) {
-    perror("write");
-    close(client_fd);
-    return EXIT_FAILURE;
-  }
-
-  char buffer[1024];
-  ssize_t n;
-  while ((n = read(client_fd, buffer, sizeof(buffer))) > 0)
-    fwrite(buffer, 1, (size_t)n, stdout);
-  if (n == -1)
-    perror("read");
-
-  close(client_fd);
-  return n == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+  return true;
 }
 
 Command server_handle_ready_client(tmux_server *srv, Game *game,
@@ -227,59 +268,38 @@ Command server_handle_ready_client(tmux_server *srv, Game *game,
   }
 
   char buffer[512];
-  ssize_t n = read(client_fd, buffer, sizeof(buffer) - 1); // room for '\0'
-  if (n == -1) {
+  if (read_command(client_fd, buffer, sizeof(buffer)) == -1) {
     close(client_fd);
     return CMD_NONE;
   }
-
-  buffer[n] = '\0';
   printf("read: %s\n", buffer);
 
+  Command command = CMD_NONE;
   if (strcmp(buffer, "render") == 0) {
-
-    switch (state) {
-    case GS_RUN:
+    if (state == GS_RUN) {
       render_game_braille_tmux(game, srv);
       size_t len = render_utf8_tmux(srv);
-      if (write(client_fd, srv->output_buf, len) == -1) {
-        perror("write");
-        close(client_fd);
-        return CMD_NONE;
-      }
-      *rendered = true;
-      break;
-    case GS_LOSE:
-      if (write(client_fd, "GAMEOVER", 8) == -1) {
-        perror("write");
-        close(client_fd);
-        return CMD_NONE;
-      }
-      break;
-    case GS_WIN:
-      if (write(client_fd, "WIN", 3) == -1) {
-        perror("write");
-        close(client_fd);
-        return CMD_NONE;
-      }
-      break;
+      *rendered = send_answer(client_fd, srv->output_buf, len);
+    } else {
+      const char *text = state == GS_WIN ? "WIN" : "GAMEOVER";
+      send_answer(client_fd, text, strlen(text));
     }
   } else if (strcmp(buffer, "up") == 0) {
-    return CMD_UP;
+    command = CMD_UP;
   } else if (strcmp(buffer, "down") == 0) {
-    return CMD_DOWN;
+    command = CMD_DOWN;
   } else if (strcmp(buffer, "right") == 0) {
-    return CMD_RIGHT;
+    command = CMD_RIGHT;
   } else if (strcmp(buffer, "left") == 0) {
-    return CMD_LEFT;
+    command = CMD_LEFT;
   } else if (strcmp(buffer, "restart") == 0) {
-    return CMD_RESTART;
+    command = CMD_RESTART;
   } else if (strcmp(buffer, "quit") == 0) {
-    return CMD_QUIT;
+    command = CMD_QUIT;
   }
 
   close(client_fd);
-  return CMD_NONE;
+  return command;
 }
 
 int tmux_user_out_cmd(const char *input, tmux_command_type *cmd_type) {
@@ -288,25 +308,25 @@ int tmux_user_out_cmd(const char *input, tmux_command_type *cmd_type) {
     return EXIT_SUCCESS;
   } else if (strcmp(input, "render") == 0) {
     *cmd_type = TMCD_CLIENT;
-    return print_data_unix(input);
+    return send_command(input, true);
   } else if (strcmp(input, "up") == 0) {
     *cmd_type = TMCD_CLIENT;
-    return send_data_unix(input);
+    return send_command(input, false);
   } else if (strcmp(input, "down") == 0) {
     *cmd_type = TMCD_CLIENT;
-    return send_data_unix(input);
+    return send_command(input, false);
   } else if (strcmp(input, "right") == 0) {
     *cmd_type = TMCD_CLIENT;
-    return send_data_unix(input);
+    return send_command(input, false);
   } else if (strcmp(input, "left") == 0) {
     *cmd_type = TMCD_CLIENT;
-    return send_data_unix(input);
+    return send_command(input, false);
   } else if (strcmp(input, "restart") == 0) {
     *cmd_type = TMCD_CLIENT;
-    return send_data_unix(input);
+    return send_command(input, false);
   } else if (strcmp(input, "quit") == 0) {
     *cmd_type = TMCD_CLIENT;
-    return send_data_unix(input);
+    return send_command(input, false);
   }
 
   *cmd_type = TMCD_UNDEF;
@@ -347,8 +367,8 @@ int run_tmux_mode(Game *g) {
     command = CMD_NONE;
     int poll_timeout;
 
-    if (is_slow_mode) {
-      poll_timeout = -1;
+    if (is_slow_mode || state != GS_RUN) {
+      poll_timeout = IDLE_POLL_MS;
     } else {
       long long ms_left = next_tick - now_ms();
       poll_timeout = (int)(ms_left < 0 ? 0 : ms_left);
@@ -413,7 +433,7 @@ int run_tmux_mode(Game *g) {
       spawn_goal(g);
 
       if (g->tmux_advanced) {
-        char cmd[1024];
+        char cmd[4096]; // up to 1000 columns of 3 bytes
 
         if (state == GS_RUN) {
           render_game_braille_tmux(g, &srv);
@@ -433,6 +453,8 @@ int run_tmux_mode(Game *g) {
       }
 
       next_tick += time_frame;
+      if (next_tick < now_ms()) // late: don't replay the missed moves
+        next_tick = now_ms() + time_frame;
     }
   }
 

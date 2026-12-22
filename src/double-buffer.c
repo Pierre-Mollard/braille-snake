@@ -72,12 +72,13 @@ int cells_differ(struct term_cell a, struct term_cell b) {
 void draw_first(void) {
   write_in_term(ALTERNATIVE_BUFFER_ON);
   write_in_term(HIDE_CURSOR);
+  write_in_term(CLEAR_ALL);
 }
 
 void draw_last(void) {
-  write_in_term(ALTERNATIVE_BUFFER_OFF);
   write_in_term(SHOW_CURSOR);
-  write_in_term(CLEAR_ALL);
+  // must be last: it brings back what was on screen before the game
+  write_in_term(ALTERNATIVE_BUFFER_OFF);
 }
 
 void draw_full(struct snake_ctx *ctx) {

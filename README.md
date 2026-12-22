@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.1.0" src="https://img.shields.io/badge/version-0.1.0-2f9e44?style=flat-square">
+  <img alt="Version 0.2.0" src="https://img.shields.io/badge/version-0.2.0-2f9e44?style=flat-square">
   <img alt="Written in C" src="https://img.shields.io/badge/written%20in-C-3b5bdb?style=flat-square&logo=c&logoColor=white">
   <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-2b47b5?style=flat-square"></a>
 </p>
@@ -77,6 +77,8 @@ every 40 ms.
 | `-s` | Simple border, in plain ASCII | off |
 | `-o` | One-line mode (22 columns or more); with `-s`, only the board is shown | off |
 | `-h` | Show the help and the version | |
+
+In a terminal smaller than the default size, the board shrinks to fit.
 
 The options `-t`, `-a` and `-k` are for [tmux](#play-in-tmux).
 
@@ -153,8 +155,8 @@ Options for `-t init`, to write your own configuration:
 | `-k 2` | Move the snake only when a direction is sent |
 | `-k 3` | Both of the above |
 
-Only one server runs at a time. It uses `/tmp/braille-snake-tmux.sock` and
-`/tmp/braille-snake-tmux.lock`.
+Each user can run one server at a time. Its socket and its lock file are in
+`/tmp/braille-snake-UID`, a folder that only this user can open.
 
 ## Development
 

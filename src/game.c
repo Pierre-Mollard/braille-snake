@@ -22,6 +22,7 @@ void game_reset(Game *g) {
   p->next_speed_y = 0;
 
   p->length = 4;
+  p->pending_growth = 0;
   p->score = 0;
 
   for (int i = 0; i < p->length; i++) {
@@ -84,22 +85,6 @@ int game_init(Game *g, int total_width, int total_height) {
   srand(time(NULL));
   game_reset(g);
 
-  for (int x = 0; x < game_width; x++) {
-    for (int y = 0; y < game_height; y++) {
-      g->player.game_array[y * game_width + x] = 0;
-    }
-  }
-
-  for (int i = 0; i < g->player.length; i++) {
-    g->player.player_cells[i].pos_x = g->player.pos_x - i;
-    g->player.player_cells[i].pos_y = g->player.pos_y;
-    g->player.player_cells[i].not_empty = true;
-  }
-
-  for (int i = 0; i < g->player.bonus_available_number; i++) {
-    g->player.bonus_cells[i].is_on_map = false;
-  }
-
   return 0;
 }
 
@@ -154,6 +139,14 @@ GameState game_tick(Game *g) {
       game_height * game_width)
     return GS_WIN;
 
+  // the new cell starts on the tail, which stays in place for this move
+  if (player->pending_growth > 0) {
+    player->player_cells[player->length] =
+        player->player_cells[player->length - 1];
+    player->length++;
+    player->pending_growth--;
+  }
+
   if (player->speed_x > 0) {
     player->pos_x = (player->pos_x + player->speed_x) % game_width;
   } else if (player->speed_x < 0) {
@@ -185,15 +178,12 @@ GameState game_tick(Game *g) {
                        player->player_cells[i].pos_x] = 0;
   }
 
-  for (int i = 0; i < player->bonus_available_number; i++) {
+  for (int i = 0; i < g->max_concurrent_bonus; i++) {
     if (player->bonus_cells[i].is_on_map)
       player->game_array[player->bonus_cells[i].pos_y * game_width +
                          player->bonus_cells[i].pos_x] = 0;
   }
 
-  int last_x = 0, last_y = 0;
-  last_x = player->player_cells[player->length - 1].pos_x;
-  last_y = player->player_cells[player->length - 1].pos_y;
   for (int i = player->length - 1; i > 0; i--) {
     player->player_cells[i].pos_x = player->player_cells[i - 1].pos_x;
     player->player_cells[i].pos_y = player->player_cells[i - 1].pos_y;
@@ -213,7 +203,7 @@ GameState game_tick(Game *g) {
                      player->player_cells[0].pos_x] = 1;
 
   int score_gained = 0;
-  for (int i = 0; i < player->bonus_available_number; i++) {
+  for (int i = 0; i < g->max_concurrent_bonus; i++) {
     if (!player->bonus_cells[i].is_on_map)
       continue;
 
@@ -222,16 +212,12 @@ GameState game_tick(Game *g) {
       player->bonus_cells[i].is_on_map = false;
       player->score += (player->bonus_cells[i].points * player->multiplier);
       score_gained++;
-      player->player_cells[player->length].pos_x = last_x;
-      player->player_cells[player->length].pos_y = last_y;
-      player->player_cells[player->length].not_empty = true;
-      player->length += player->multiplier;
-      player->game_array[last_y * game_width + last_x] = 1;
+      player->pending_growth += player->multiplier;
     }
   }
   player->bonus_available_number -= score_gained;
 
-  for (int i = 0; i < player->bonus_available_number; i++) {
+  for (int i = 0; i < g->max_concurrent_bonus; i++) {
     if (player->bonus_cells[i].is_on_map)
       player->game_array[player->bonus_cells[i].pos_y * game_width +
                          player->bonus_cells[i].pos_x] = 1;

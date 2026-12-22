@@ -6,9 +6,6 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-#define TMUX_LOCK_FILE "/tmp/braille-snake-tmux.lock"
-#define TMUX_SOCK_FILE "/tmp/braille-snake-tmux.sock"
-
 #define ESC_CHAR '\033'
 #define ESC_SEP_CHAR '['
 #define ESC "\033"
@@ -26,6 +23,10 @@
 
 #define BYTES_PER_PIXEL 32
 #define TERM_ASPECT_RATIO 2.0
+
+// longest wait when only an event can change something. Not infinite: a signal
+// that arrives just before poll() would wait for that event
+#define IDLE_POLL_MS 1000
 
 struct term_cell {
   uint32_t symbol;

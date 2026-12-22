@@ -19,19 +19,21 @@
 
 static volatile sig_atomic_t g_running = 1;
 
-static void handle_sigint(int signo) {
+static void handle_stop(int signo) {
   (void)signo;
   g_running = 0;
 }
 
 static int install_signal_handlers(void) {
-  struct sigaction sa;
-  sa.sa_handler = handle_sigint;
+  const int signals[] = {SIGINT, SIGTERM, SIGHUP};
+  struct sigaction sa = {0};
+  sa.sa_handler = handle_stop;
   sigemptyset(&sa.sa_mask);
-  sa.sa_flags = 0;
 
-  if (sigaction(SIGINT, &sa, NULL) == -1)
-    return -1;
+  for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+    if (sigaction(signals[i], &sa, NULL) == -1)
+      return -1;
+  }
 
   return 0;
 }
@@ -121,6 +123,8 @@ int main(int argc, char *argv[]) {
   FastModeConf user_slow_update_mode = FS_MODE_NONE;
   int user_total_height = 30;
   int user_total_width = 80;
+  bool width_given = false;
+  bool height_given = false;
   int user_max_bonus = 3;
   int user_multiplier = 1;
   int user_padding_height = 5;
@@ -136,9 +140,11 @@ int main(int argc, char *argv[]) {
     case 'c':
       // the real minimum depends on the mode: game_init checks it
       user_total_width = parse_number(argv[0], opt, optarg, 1, 1000);
+      width_given = true;
       break;
     case 'l':
       user_total_height = parse_number(argv[0], opt, optarg, 1, 1000);
+      height_given = true;
       break;
     case 'f':
       user_max_bonus = parse_number(argv[0], opt, optarg, 1, 10);
@@ -195,6 +201,24 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "%s: unexpected argument '%s'\nTry '%s -h'\n", argv[0],
             argv[optind], argv[0]);
     return EXIT_FAILURE;
+  }
+
+  int cols, rows;
+  if (!user_tmux_mode && tty_size(&cols, &rows) == 0) {
+    // the default board shrinks to fit, but a chosen one has to fit
+    if (!width_given && user_total_width > cols)
+      user_total_width = cols;
+    if (!height_given && user_total_height > rows)
+      user_total_height = rows;
+
+    int lines = user_one_line_mode ? 1 : user_total_height;
+    if (user_total_width > cols || lines > rows) {
+      fprintf(stderr,
+              "%s: the game needs %d columns and %d line(s), but the terminal "
+              "has %d and %d\n",
+              argv[0], user_total_width, lines, cols, rows);
+      return EXIT_FAILURE;
+    }
   }
 
   game.padding_height = user_padding_height;

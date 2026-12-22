@@ -2,7 +2,9 @@
 #include "braille-snake.h"
 #include "game.h"
 #include <errno.h>
+#include <signal.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/poll.h>
 #include <termios.h>
 
@@ -16,48 +18,108 @@ char *txt_reset_details = "press r/R to restart";
 char *txt_game_over_one_line = "[GAMEOVER] (q/r?)";
 char *txt_win_one_line = "[WIN] (q/r?)";
 
-static struct termios g_old_termios;
+// how long to wait for the rest of a key sequence after ESC
+#define ESC_DELAY_MS 25
 
-static void restore_terminal(void) {
-  tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_old_termios);
+static struct termios g_old_termios;
+static struct termios g_raw_termios;
+static bool g_screen_taken = false;
+
+static volatile sig_atomic_t g_suspend = 0; // Ctrl+Z
+static volatile sig_atomic_t g_redraw = 0;  // back from a stop, or resized
+
+static void handle_tty_signal(int signo) {
+  if (signo == SIGTSTP)
+    g_suspend = 1;
+  else
+    g_redraw = 1;
 }
 
-static int enable_raw_mode(void) {
-  struct termios raw;
+static void catch_tty_signal(int signo) {
+  struct sigaction sa = {0};
+  sa.sa_handler = handle_tty_signal;
+  sigemptyset(&sa.sa_mask);
+  if (sigaction(signo, &sa, NULL) == -1)
+    perror("sigaction");
+}
 
-  if (tcgetattr(STDIN_FILENO, &g_old_termios) == -1)
+int tty_size(int *cols, int *rows) {
+  struct winsize ws;
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || ws.ws_col == 0 ||
+      ws.ws_row == 0)
     return -1;
 
-  raw = g_old_termios;
-  raw.c_lflag &= ~(ICANON | ECHO);
-  raw.c_cc[VMIN] = 0;
-  raw.c_cc[VTIME] = 0;
-
-  if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1)
-    return -1;
-
+  *cols = ws.ws_col;
+  *rows = ws.ws_row;
   return 0;
 }
 
+// NOTE: called only once. After a stop, the settings of the terminal may not be
+// the original ones anymore
+static int prepare_raw_mode(void) {
+  if (tcgetattr(STDIN_FILENO, &g_old_termios) == -1)
+    return -1;
+
+  g_raw_termios = g_old_termios;
+  g_raw_termios.c_lflag &= ~(ICANON | ECHO);
+  g_raw_termios.c_cc[VMIN] = 0;
+  g_raw_termios.c_cc[VTIME] = 0;
+  return 0;
+}
+
+// in the background, the terminal belongs to the shell
+static bool owns_terminal(void) {
+  return tcgetpgrp(STDIN_FILENO) == getpgrp();
+}
+
+static void tty_enter(void) {
+  tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_raw_termios);
+  g_screen_taken = true;
+  draw_first();
+  draw_full(&g_snake_tty_ctx);
+}
+
+static void tty_leave(void) {
+  if (!g_screen_taken)
+    return;
+
+  g_screen_taken = false;
+  draw_last();
+  if (owns_terminal())
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_old_termios);
+}
+
+static void tty_suspend(void) {
+  tty_leave();
+  signal(SIGTSTP, SIG_DFL);
+  raise(SIGTSTP); // stops here, until fg sends SIGCONT
+  catch_tty_signal(SIGTSTP);
+}
+
 int tty_init(Game *g) {
+
+  if (prepare_raw_mode() == -1) {
+    fprintf(stderr, "braille-snake: the input must be a terminal\n");
+    return -1;
+  }
 
   // before touching the terminal, so that a failure leaves it as it was
   if (create_buffers(&g_snake_tty_ctx, g->total_height, g->total_width) == -1)
     return -1;
 
-  if (enable_raw_mode() == -1) {
-    perror("enable_raw_mode");
-  }
-  atexit(restore_terminal);
+  atexit(tty_leave);
 
-  draw_first();
-  draw_full(&g_snake_tty_ctx);
+  catch_tty_signal(SIGTSTP);
+  catch_tty_signal(SIGCONT);
+  catch_tty_signal(SIGWINCH);
+
+  tty_enter();
   return 0;
 }
 
 void tty_destroy(void) {
 
-  draw_last();
+  tty_leave();
 
   free_buffers(&g_snake_tty_ctx);
 }
@@ -299,6 +361,52 @@ void game_render_tty_win(const Game *g) {
   draw_diff(&g_snake_tty_ctx);
 }
 
+// next byte of a key sequence, or -1 if nothing follows
+static int read_sequence_byte(void) {
+  struct pollfd pfd = {.fd = STDIN_FILENO, .events = POLLIN, .revents = 0};
+  int ready;
+  do {
+    ready = poll(&pfd, 1, ESC_DELAY_MS);
+  } while (ready == -1 && errno == EINTR); // a signal is not an Esc key
+
+  unsigned char c;
+  if (ready > 0 && read(STDIN_FILENO, &c, 1) == 1)
+    return c;
+  return -1;
+}
+
+// reads what follows an ESC byte. Arrows are ESC [ A or ESC O A, depending on
+// the terminal
+static Command read_escape(uint32_t *symbol) {
+  int intro = read_sequence_byte();
+  if (intro == -1)
+    return CMD_QUIT; // nothing follows: it was the Esc key
+  if (intro != '[' && intro != 'O')
+    return CMD_NONE; // Alt + key
+
+  int c = read_sequence_byte();
+  // skips the parameters, as in ESC [ 1 ; 5 C
+  while (intro == '[' && c != -1 && (c < 0x40 || c > 0x7E))
+    c = read_sequence_byte();
+
+  switch (c) {
+  case 'A':
+    *symbol = 0x2191;
+    return CMD_UP;
+  case 'B':
+    *symbol = 0x2193;
+    return CMD_DOWN;
+  case 'C':
+    *symbol = 0x2192;
+    return CMD_RIGHT;
+  case 'D':
+    *symbol = 0x2190;
+    return CMD_LEFT;
+  default:
+    return CMD_NONE;
+  }
+}
+
 int run_tty_mode(Game *game) {
 
   uint32_t utf8_symbol = ' ';
@@ -319,9 +427,26 @@ int run_tty_mode(Game *game) {
   game_render_tty_running(game, time_frame, 0.0, utf8_symbol);
 
   while (app_is_running()) {
+    if (g_suspend) {
+      g_suspend = 0;
+      long long stopped_at = now_ms();
+      tty_suspend();
+      first_tick += now_ms() - stopped_at;
+      g_redraw = 1;
+      continue; // it may have been killed while it was stopped
+    }
+    if (g_redraw) {
+      g_redraw = 0;
+      tty_enter();
+      if (next_tick < now_ms())
+        next_tick = now_ms() + time_frame;
+    }
+
     long long ms_left = next_tick - now_ms();
     if (ms_left < 0)
       ms_left = 0;
+    if (game_state != GS_RUN)
+      ms_left = IDLE_POLL_MS;
 
     int ret_poll = poll(poll_fd, 1, (int)ms_left);
     if (ret_poll == -1) {
@@ -331,40 +456,26 @@ int run_tty_mode(Game *game) {
       break;
     }
 
-    if (ret_poll > 0 && (poll_fd[0].revents & POLLIN)) {
-      char c;
+    if (ret_poll > 0 && !(poll_fd[0].revents & POLLIN))
+      break; // the terminal is gone: no key will ever come
+
+    if (ret_poll > 0) {
+      unsigned char c;
       Command command = CMD_NONE;
 
-      if (read(STDIN_FILENO, &c, 1) > 0) {
-        if (c == '\x1b') {
-          char seq[2];
-          if (read(STDIN_FILENO, &seq[0], 1) > 0 &&
-              read(STDIN_FILENO, &seq[1], 1) > 0 && seq[0] == '[') {
-            switch (seq[1]) {
-            case 'A':
-              utf8_symbol = 0x2191;
-              command = CMD_UP;
-              break;
-            case 'B':
-              utf8_symbol = 0x2193;
-              command = CMD_DOWN;
-              break;
-            case 'C':
-              utf8_symbol = 0x2192;
-              command = CMD_RIGHT;
-              break;
-            case 'D':
-              utf8_symbol = 0x2190;
-              command = CMD_LEFT;
-              break;
-            }
-          } else {
-            command = CMD_QUIT;
-          }
-        } else {
-          utf8_symbol = (uint32_t)c;
-          command = tty_input(c);
-        }
+      ssize_t n = read(STDIN_FILENO, &c, 1);
+      if (n == -1 && errno == EINTR)
+        continue;
+      if (n <= 0)
+        break; // end of the input
+
+      if (c == ESC_CHAR) {
+        command = read_escape(&utf8_symbol);
+      } else {
+        // only what fits in one cell: no Enter, no Tab, no part of an é
+        if (c >= 0x20 && c < 0x7F)
+          utf8_symbol = c;
+        command = tty_input((char)c);
       }
 
       if (game_state == GS_RUN) {
@@ -403,6 +514,8 @@ int run_tty_mode(Game *game) {
       }
 
       next_tick += time_frame;
+      if (next_tick < now_ms()) // late: don't replay the missed moves
+        next_tick = now_ms() + time_frame;
     }
   }
 
