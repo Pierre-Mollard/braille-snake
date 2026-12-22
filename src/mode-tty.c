@@ -50,14 +50,14 @@ int tty_init(Game *g) {
   }
   atexit(restore_terminal);
 
-  draw_first(&g_snake_tty_ctx);
+  draw_first();
   draw_full(&g_snake_tty_ctx);
   return 0;
 }
 
-void tty_destroy(Game *g) {
+void tty_destroy(void) {
 
-  draw_last(&g_snake_tty_ctx);
+  draw_last();
 
   free_buffers(&g_snake_tty_ctx);
 }
@@ -113,8 +113,7 @@ void render_game_braille(const Game *g, int offset_x, int offset_y) {
   }
 }
 
-void draw_edges(const Game *g, unsigned int x, unsigned int y,
-                unsigned int width, unsigned int height) {
+void draw_edges(const Game *g, int x, int y, int width, int height) {
 
   bool simple_mode = g->simple_mode;
 
@@ -246,7 +245,7 @@ void game_render_tty_dead(const Game *g) {
   int total_height = g->total_height;
 
   if (!g->one_line_mode) {
-    if (total_width > strlen(txt_quit_details)) {
+    if (total_width > (int)strlen(txt_quit_details)) {
       put_str(&g_snake_tty_ctx, txt_game_over_simple,
               strlen(txt_game_over_simple),
               total_width / 2 - (strlen(txt_game_over_simple) / 2),
@@ -277,7 +276,7 @@ void game_render_tty_win(const Game *g) {
   int total_height = g->total_height;
 
   if (!g->one_line_mode) {
-    if (total_width > strlen(txt_quit_details)) {
+    if (total_width > (int)strlen(txt_quit_details)) {
       put_str(&g_snake_tty_ctx, txt_win_simple, strlen(txt_win_simple),
               total_width / 2 - (strlen(txt_win_simple) / 2),
               total_height / 2 - 1);
@@ -407,6 +406,6 @@ int run_tty_mode(Game *game) {
     }
   }
 
-  tty_destroy(game);
+  tty_destroy();
   return EXIT_SUCCESS;
 }

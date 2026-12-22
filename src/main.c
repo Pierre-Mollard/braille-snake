@@ -62,7 +62,8 @@ void usage(const char *prog_name) {
   printf("  -g            Enable god mode\n");
   printf("  -s            Draw dashed border with fewer elements\n");
   printf("  -o            One-line mode (forces line count to 1)\n");
-  printf("  -m <value>    Multiplier for score and growth (min: 1, max: 1000)\n");
+  printf(
+      "  -m <value>    Multiplier for score and growth (min: 1, max: 1000)\n");
   printf("  -t <cmd>      Enable tmux integration (run as server)\n");
   printf("  -a            Enable tmux advanced integration (conf tmux system "
          "cmd)\n");
@@ -95,8 +96,8 @@ void usage(const char *prog_name) {
 }
 
 // quits with a message if the text is not a number from min to max
-static unsigned int parse_number(const char *prog_name, int option,
-                                 const char *text, long min, long max) {
+static int parse_number(const char *prog_name, int option, const char *text,
+                        long min, long max) {
   char *end;
   errno = 0;
   long value = strtol(text, &end, 10);
@@ -106,7 +107,7 @@ static unsigned int parse_number(const char *prog_name, int option,
             prog_name, option, min, max, text);
     exit(EXIT_FAILURE);
   }
-  return (unsigned int)value;
+  return (int)value;
 }
 
 int main(int argc, char *argv[]) {
@@ -118,12 +119,12 @@ int main(int argc, char *argv[]) {
   bool user_one_line_mode = false;
   bool user_tmux_advanced = false;
   FastModeConf user_slow_update_mode = FS_MODE_NONE;
-  unsigned int user_total_height = 30;
-  unsigned int user_total_width = 80;
-  unsigned int user_max_bonus = 3;
-  unsigned int user_multiplier = 1;
-  unsigned int user_padding_height = 5;
-  unsigned int user_padding_width = 2;
+  int user_total_height = 30;
+  int user_total_width = 80;
+  int user_max_bonus = 3;
+  int user_multiplier = 1;
+  int user_padding_height = 5;
+  int user_padding_width = 2;
   char tmux_command_buf[64] = {0};
 
   int opt;

@@ -24,15 +24,15 @@ typedef enum {
 } FastModeConf;
 
 struct player_cell {
-  unsigned int pos_x;
-  unsigned int pos_y;
+  int pos_x;
+  int pos_y;
   bool not_empty;
 };
 
 struct bonus_cell {
-  unsigned int pos_x;
-  unsigned int pos_y;
-  unsigned int points;
+  int pos_x;
+  int pos_y;
+  int points;
   bool is_on_map;
 };
 
@@ -43,10 +43,10 @@ typedef struct {
   int speed_y;
   int next_speed_x;
   int next_speed_y;
-  unsigned int length;
-  unsigned int score;
-  unsigned int multiplier;
-  unsigned int bonus_available_number;
+  int length;
+  int score;
+  int multiplier;
+  int bonus_available_number;
   bool *game_array;
   struct player_cell *player_cells;
   struct bonus_cell *bonus_cells;
@@ -57,14 +57,14 @@ typedef struct {
   int total_height;
   int game_width;
   int game_height;
-  unsigned int padding_height;
-  unsigned int padding_width;
+  int padding_height;
+  int padding_width;
   bool god_mode;
   bool one_line_mode;
   bool simple_mode;
   bool tmux_advanced;       // only for tmux
   FastModeConf slow_update; // only for tmux
-  unsigned int max_concurrent_bonus;
+  int max_concurrent_bonus;
   Player player;
 } Game;
 
@@ -84,7 +84,7 @@ typedef enum {
   GS_WIN,
 } GameState;
 
-int game_init(Game *g, unsigned int total_width, unsigned int total_height);
+int game_init(Game *g, int total_width, int total_height);
 void game_destroy(Game *g);
 void game_reset(Game *g);
 void game_handle_command(Game *g, Command cmd);

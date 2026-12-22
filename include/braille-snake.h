@@ -46,7 +46,7 @@ int encode_grid_to_braille(bool in_grid[4][2], unsigned char out_utf8[4],
 
 size_t utf8_encode(uint32_t symbol, char out[4]);
 
-int create_buffers(struct snake_ctx *ctx, unsigned int rows, unsigned int cols);
+int create_buffers(struct snake_ctx *ctx, int rows, int cols);
 
 void free_buffers(struct snake_ctx *ctx);
 
@@ -54,9 +54,9 @@ void draw_full(struct snake_ctx *ctx);
 
 void draw_diff(struct snake_ctx *ctx);
 
-void draw_first(struct snake_ctx *ctx);
+void draw_first(void);
 
-void draw_last(struct snake_ctx *ctx);
+void draw_last(void);
 
 void put_str(struct snake_ctx *ctx, char *str, size_t size, int x, int y);
 

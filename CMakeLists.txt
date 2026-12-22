@@ -5,7 +5,7 @@ project(BrailleSnake VERSION 0.1.0 LANGUAGES C)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_library(BrailleSnake)
-target_compile_options(BrailleSnake PRIVATE -Wall)
+target_compile_options(BrailleSnake PRIVATE -Wall -Wextra -Wstrict-prototypes)
 # The version printed by -h: set it in project() above, nowhere else
 target_compile_definitions(BrailleSnake PUBLIC VERSION="${PROJECT_VERSION}")
 target_link_libraries(BrailleSnake PRIVATE m)

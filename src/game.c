@@ -24,7 +24,7 @@ void game_reset(Game *g) {
   p->length = 4;
   p->score = 0;
 
-  for (unsigned int i = 0; i < p->length; i++) {
+  for (int i = 0; i < p->length; i++) {
     p->player_cells[i].pos_x = p->pos_x - i;
     p->player_cells[i].pos_y = p->pos_y;
     p->player_cells[i].not_empty = true;
@@ -32,14 +32,14 @@ void game_reset(Game *g) {
                   p->player_cells[i].pos_x] = 1;
   }
 
-  for (unsigned int i = 0; i < g->max_concurrent_bonus; i++) {
+  for (int i = 0; i < g->max_concurrent_bonus; i++) {
     p->bonus_cells[i].is_on_map = false;
   }
 
   p->bonus_available_number = 0;
 }
 
-int game_init(Game *g, unsigned int total_width, unsigned int total_height) {
+int game_init(Game *g, int total_width, int total_height) {
 
   g->total_height = total_height;
   g->total_width = total_width;
@@ -49,22 +49,19 @@ int game_init(Game *g, unsigned int total_width, unsigned int total_height) {
     g->padding_width = g->simple_mode ? 0 : ONE_LINE_LEFT + ONE_LINE_RIGHT;
   }
 
-  // NOTE: must come before the unsigned subtractions below, which wrap to a
-  // huge board if the screen is smaller than the padding
-  unsigned int min_width =
+  int min_width =
       g->one_line_mode ? g->padding_width + MIN_BOARD_COLS : MIN_TOTAL_COLS;
-  unsigned int min_height = g->padding_height + MIN_BOARD_ROWS;
+  int min_height = g->padding_height + MIN_BOARD_ROWS;
   if (total_width < min_width || total_height < min_height) {
     fprintf(stderr,
-            "braille-snake: this mode needs at least %u columns and %u "
+            "braille-snake: this mode needs at least %d columns and %d "
             "line(s)\n",
             min_width, min_height);
     return -1;
   }
 
-  unsigned int game_height =
-      (total_height - g->padding_height) * BRAILLE_RATIO_H;
-  unsigned int game_width = (total_width - g->padding_width) * BRAILLE_RATIO_W;
+  int game_height = (total_height - g->padding_height) * BRAILLE_RATIO_H;
+  int game_width = (total_width - g->padding_width) * BRAILLE_RATIO_W;
   if (g->one_line_mode) {
     game_height = 4;
     g->total_height = 1;
@@ -160,7 +157,7 @@ GameState game_tick(Game *g) {
   if (player->speed_x > 0) {
     player->pos_x = (player->pos_x + player->speed_x) % game_width;
   } else if (player->speed_x < 0) {
-    unsigned int step = (unsigned int)(-player->speed_x);
+    int step = -player->speed_x;
     if (player->pos_x >= step) {
       player->pos_x -= step;
     } else {
@@ -173,7 +170,7 @@ GameState game_tick(Game *g) {
   if (player->speed_y > 0) {
     player->pos_y = (player->pos_y + player->speed_y) % game_height;
   } else if (player->speed_y < 0) {
-    unsigned int step = (unsigned int)(-player->speed_y);
+    int step = -player->speed_y;
     if (player->pos_y >= step) {
       player->pos_y -= step;
     } else {
@@ -194,7 +191,7 @@ GameState game_tick(Game *g) {
                          player->bonus_cells[i].pos_x] = 0;
   }
 
-  unsigned int last_x = 0, last_y = 0;
+  int last_x = 0, last_y = 0;
   last_x = player->player_cells[player->length - 1].pos_x;
   last_y = player->player_cells[player->length - 1].pos_y;
   for (int i = player->length - 1; i > 0; i--) {
@@ -244,8 +241,8 @@ GameState game_tick(Game *g) {
 }
 
 int game_frame_ms(const Game *g) {
-  unsigned int faster = (g->player.score / 5) * 5;
-  return faster >= 60 ? 40 : 100 - (int)faster;
+  int faster = (g->player.score / 5) * 5;
+  return faster >= 60 ? 40 : 100 - faster;
 }
 
 void spawn_goal(Game *g) {
@@ -266,8 +263,8 @@ void spawn_goal(Game *g) {
   // must be place (checked before)
   bool found_place = false;
   while (!found_place) {
-    unsigned int rand_y = rand() % game_height;
-    unsigned int rand_x = rand() % game_width;
+    int rand_y = rand() % game_height;
+    int rand_x = rand() % game_width;
 
     if (player->game_array[rand_y * game_width + rand_x] == 0) {
       // found place for spawn_goal
